@@ -1,0 +1,301 @@
+module (*)
+
+import root
+import vector
+import stream
+
+--' A DNA base
+data Dna = DnaA | DnaT | DnaG | DnaC
+
+--' A DNA base or IUPAC ambiguity code
+data DnaX
+  = DnaUA | DnaUT | DnaUG | DnaUC | DnaUR | DnaUY | DnaUS | DnaUW
+  | DnaUK | DnaUM | DnaUB | DnaUD | DnaUH | DnaUV | DnaUN
+
+--' An amino acid, or a stop codon
+data AA
+  = AaA | AaC | AaD | AaE | AaF | AaG | AaH | AaI | AaK | AaL | AaM | AaN
+  | AaP | AaQ | AaR | AaS | AaT | AaU | AaV | AaW | AaY | AaX | AaStop
+
+-- Coordinates
+--------------
+--
+-- Every sequence is its own coordinate system, read along its own forward
+-- strand from 0. Coordinates are 0-based and end-exclusive. They are not
+-- list slices: a location moves between sequences only through a `Mapping`.
+
+--' Strand of an annotated feature
+--'
+--' GFF writes these as '+', '-', '.', '?'.
+data Strand = Plus | Minus | Unstranded | Unknown
+
+--' Orientation of one sequence relative to another
+data Orient = Fwd | Rev
+
+--' Bases [start, end) of a sequence, on a strand
+record Segment where
+  --' First base, 0-based
+  start :: U64
+  --' One past the last base
+  end :: U64
+  --' Strand
+  strand :: Strand
+
+-- Coordinate-system kinds, used as phantom parameters so a location on one
+-- kind of sequence cannot be used as a location on another.
+
+--' Coordinates on a genome sequence
+type Genome
+
+--' Coordinates on a transcript sequence
+type Transcript
+
+--' A segment of a sequence of kind `k`
+record Loc k where
+  --' Index of the sequence
+  seqid :: Int
+  --' Bases and strand on it
+  segment :: Segment
+
+--' A gapless stretch where sequence A lies on sequence B
+--'
+--' A's bases [srcStart, srcStart + len) are B's [dstStart, dstStart + len),
+--' read in the direction `orient`.
+record Block where
+  --' First base on A
+  srcStart :: U64
+  --' First base on B
+  dstStart :: U64
+  --' Length in bases
+  len :: U64
+  --' Direction of A on B
+  orient :: Orient
+
+--' How one sequence lies on another
+--'
+--' Sequence `src` (of kind `a`) lies on sequence `dst` (of kind `b`).
+--' Blocks are sorted by `srcStart`. They may overlap in A: a base of A then
+--' lies at several places in B, as in the inverse of a frameshifted CDS. A
+--' transcript model is a `Mapping Transcript Genome` with one block per
+--' exon. Alignments, which have gaps, are a different type; their gapless
+--' match blocks can be extracted as a `Mapping`.
+record Mapping a b where
+  --' Index of sequence A
+  src :: Int
+  --' Index of sequence B
+  dst :: Int
+  --' Gapless blocks, sorted by `srcStart`
+  blocks :: [Block]
+
+--' Part of a projected location
+--'
+--' Its image in B, or a stretch of A's coordinates [start, end) with no
+--' image in B (an intron, or past an end).
+data Piece k = Mapped (Loc k) | Unmapped U64 U64
+
+
+-- Sequences
+------------
+
+--' A sequence with a header
+record Sequence a s where
+  --' Header
+  header :: a
+  --' Bases
+  bases :: s
+
+--' Bases with per-base quality, as two equal-length columns
+--'
+--' The shared Nat index is the equal-length constraint: a `BaseQual 3`
+--' cannot hold a 4-base quality column. Leaving the index off (`BaseQual`)
+--' lets each read in a list have its own length. A reader, which only
+--' learns lengths at run time, checks the constraint when it builds the
+--' value.
+record BaseQual (n :: Nat) where
+  --' Bases as the bytes in the file
+  bases :: Vector n U8
+  --' Qualities as the phred+33 bytes in the file
+  quals :: Vector n U8
+
+
+-- Features
+-----------
+
+--' The reading-frame offset of a CDS line
+--'
+--' Bases to skip at its 5' end to reach the next codon. `PhaseNone` is
+--' GFF's '.'.
+data Phase = Phase0 | Phase1 | Phase2 | PhaseNone
+
+--' A node in an annotation tree
+--'
+--' Only structure lives here: where the node is and its children. What the
+--' node is -- its type, attributes, identifiers and provenance -- is the
+--' parameter `n`. `parts` are in transcript (5' to 3') order, each with its
+--' own strand: ascending, or descending when every part is on the minus
+--' strand. Extracting the feature's sequence concatenates them in that
+--' order.
+record Feature n where
+  --' What the node is
+  node :: n
+  --' Where it is, in transcript order
+  parts :: [Segment]
+  --' Its children
+  children :: [Feature n]
+
+--' A tree of features with no parent, on one sequence
+record Root s n where
+  --' The sequence
+  seqid :: s
+  --' The root feature
+  feature :: Feature n
+
+--' An annotation: a forest of trees
+type Annotation s n = [Root s n]
+
+-- Gene models
+--------------
+--
+-- A gene whose transcripts follow the standard model: every feature on one
+-- strand, each transcript a set of non-overlapping exons, and a coding
+-- transcript's CDS exactly its exons clipped to one coding range, with
+-- phases that follow from the first. Everything else a GFF says about such
+-- a gene is derived: CDS lines, phases after the first, UTR lines, start
+-- and stop codons. Exon and CDS attributes (other than the CDS ID) are not
+-- kept, nor whether a GTF wrote the gene and transcript lines.
+
+--' The coding region of a transcript
+record Cds where
+  --' The CDS lines' ID ("" when they have none)
+  id :: Str
+  --' Genomic [start, end) from the first to the last coding base
+  range :: (U64, U64)
+  --' Phase of the first CDS line in transcript order
+  --'
+  --' `PhaseNone` when the file gave none.
+  phase :: Phase
+
+--' A transcript of a standard gene
+record GeneTx where
+  --' ID; "" when the gene has no transcript line
+  --'
+  --' As in bacterial and organelle annotations, whose CDS lines sit directly
+  --' under the gene; its exons are then the CDS lines.
+  id :: Str
+  --' Feature type
+  kind :: Str
+  --' Source
+  origin :: Str
+  --' Attributes in GFF3 syntax
+  attrs :: Str
+  --' Exons, ascending, non-overlapping; the transcript spans them
+  exons :: [(U64, U64)]
+  --' Coding region, if any
+  cds :: ?Cds
+
+--' A gene that follows the standard model
+record Gene where
+  --' Sequence name
+  seqid :: Str
+  --' ID
+  id :: Str
+  --' Feature type
+  kind :: Str
+  --' Source
+  origin :: Str
+  --' Attributes in GFF3 syntax
+  attrs :: Str
+  --' Genomic [start, end)
+  span :: (U64, U64)
+  --' Strand
+  strand :: Strand
+  --' Transcripts
+  transcripts :: [GeneTx]
+
+
+-- Views
+--------
+
+--' How a spliced transcript lies on its genome sequence
+record TxModel where
+  --' The transcript's ID
+  id :: Str
+  --' The ID of the gene (the tree's root) it belongs to
+  gene :: Str
+  --' The name of its genome sequence
+  seqid :: Str
+  --' Transcript on genome
+  --'
+  --' `dst` is the position of `seqid` in the name list the view was given,
+  --' `src` the model's position in the result.
+  mapping :: Mapping Transcript Genome
+  --' The coding region in transcript coordinates, if any
+  cds :: ?(U64, U64)
+
+--' Each reference's model on the genome, in hit order
+--'
+--' A reference without a model (a decoy) has an empty mapping with `dst`
+--' -1.
+record RefModels where
+  --' One mapping per reference
+  maps :: [Mapping Transcript Genome]
+
+
+-- Fragments on transcripts
+----------------------------
+--
+-- A mapper's output for one fragment, in transcript coordinates. A hit's
+-- genome coordinates follow from its transcript's model (`project`).
+
+--' Library strandedness: which strand read 1 comes from
+data LibStrand = LibUnstranded | LibForward | LibReverse
+
+--' Library layout: read pairs, or single reads
+data Layout = PairedEnd | SingleEnd
+
+--' Where a fragment lies on one transcript
+record TxHit where
+  --' Transcript index, in the order of the mapper's reference
+  tx :: Int
+  --' Leftmost position of the fragment on the transcript, 0-based
+  --'
+  --' Of the mapped mate when only one mapped.
+  pos :: Int
+  --' Read 1 (or the only mapped mate) is on the forward strand
+  fwd :: Bool
+  --' Fragment length; 0 when only one mate mapped
+  fragLen :: Int
+  --' Which mates mapped
+  --'
+  --' 0 both (a concordant pair) or a single-end read, 1 mate 1, 2 mate 2.
+  mates :: Int
+  --' Alignment score
+  score :: Int
+  --' Relative alignment likelihood
+  --'
+  --' 1 for the best placement of the fragment, smaller for worse ones.
+  weight :: Real
+  --' The observed library format, as salmon numbers them
+  --'
+  --' `LibraryFormat::format_id`; -1 when not determinable.
+  format :: Int
+
+--' Every placement of one fragment
+record FragHits where
+  --' Placements on transcripts
+  hits :: [TxHit]
+  --' The best placement was on a decoy (genomic) sequence
+  --'
+  --' The fragment was then dropped from the transcripts.
+  decoy :: Bool
+
+--' A transcript's gene, the gene's name and biotype
+record TxGene where
+  --' Transcript ID
+  tx :: Str
+  --' Gene ID
+  gene :: Str
+  --' Gene name; the gene ID when it has none
+  geneName :: Str
+  --' gene_biotype or gene_type; "" when absent
+  biotype :: Str

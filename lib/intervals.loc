@@ -1,0 +1,75 @@
+module (*)
+
+import root
+import stream
+import .lib.types
+
+--' A mapping whose blocks tile A from 0 without holes
+--'
+--' A transcript model has this shape.
+tiled ::
+  --' Index of sequence A
+  Int ->
+  --' Index of sequence B
+  Int ->
+  --' Each block's (dstStart, len, orient), in A order
+  [(U64, U64, Orient)] ->
+  Mapping a b
+
+--' The same correspondence, seen from B
+invert :: Mapping a b -> Mapping b a
+
+--' A on C through B
+--'
+--' Fails if the first mapping's `dst` is not the second one's `src`.
+compose :: Mapping a b -> Mapping b c -> Try Str (Mapping a c)
+
+--' The block arithmetic of `compose`
+--'
+--' Assumes the middle sequences match.
+composeBlocks :: Mapping a b -> Mapping b c -> Mapping a c
+
+--' Carry a location on A across to B
+--'
+--' A location spanning several blocks yields several pieces; `Rev` blocks
+--' flip `Plus` and `Minus`.
+project :: Mapping a b -> Loc a -> [Piece b]
+
+--' `project` of many locations through one mapping
+--'
+--' The same as `map (project m)`, in O(log n) per location plus its pieces
+--' rather than O(n) in the blocks.
+projectMany :: Mapping a b -> [Loc a] -> [[Piece b]]
+
+--' A's bases from B's bases, block by block
+--'
+--' This is `extract` for callers that fetch only the blocks, e.g. by random
+--' access into an `IFile`. Each slice is reverse complemented where its
+--' block is `Rev`.
+extractBlocks ::
+  Mapping a b ->
+  --' B's bases of each block, in order
+  --'
+  --' Block i's are B's [dstStart, dstStart + len).
+  [Vector U8] ->
+  Vector U8
+
+--' A's bases, taken from B's
+--'
+--' Each block's bases in A order, reverse complemented where the block is
+--' `Rev`. The only place sequences are reverse complemented.
+extract ::
+  Mapping a b ->
+  --' B's bases
+  Vector U8 ->
+  Vector U8
+
+--' A transcript position on the genome
+--'
+--' Also whether the transcript's forward strand is the genome's forward
+--' strand there; nothing past the transcript's ends.
+projectPoint ::
+  Mapping Transcript Genome ->
+  --' Position on the transcript, 0-based
+  Int ->
+  ?(Int, Bool)

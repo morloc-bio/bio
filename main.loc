@@ -1,0 +1,25 @@
+--' Bioinformatics data types and traditional-format readers
+--'
+--' Each type is general and parameterized. A traditional file format is one
+--' parameterization of it: a reader builds the general type at the format's
+--' parameters, and a writer takes the general type at those parameters. A
+--' dirty format is loaded at loose parameters (strings, key-value lists) and
+--' refined into controlled ones (sum types, records) by ordinary functions.
+--'
+--' A pipeline holds these types only; formats live at its ends. Each format
+--' is a `StreamFormattable` tag (`Fasta FastaEntry`), and `readFasta`,
+--' `writeFasta` and the like are its reader and writer at the untagged type,
+--' for `ingest`, `emit` and `convert` from the `stream` module, which bio
+--' re-exports. Implementations: bio-rust, bio-cpp.
+module bio (*)
+
+import root
+import vector
+import stream
+import .lib.types
+import .lib.intervals
+import .lib.features
+import .lib.text
+import .lib.convert-fasta
+import .lib.convert-gff
+import .lib.convert-bed
