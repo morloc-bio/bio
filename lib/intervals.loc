@@ -1,7 +1,7 @@
 module (*)
 
 import root
-import stream
+
 import .lib.types
 
 --' A mapping whose blocks tile A from 0 without holes

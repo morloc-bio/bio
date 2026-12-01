@@ -1,8 +1,9 @@
 name: bio
+library: bio
 version: 0.1.0
 homepage: null
 synopsis: Fundamental bioinformatics data types for morloc
-description: Pure-morloc specification of fundamental bioinformatics types (sequences, features; later alignments and variants) and of readers and writers for the traditional formats as parameterizations of those types. Implementations live in modules that import it.
+description: Pure-morloc specification of format-free bioinformatics types (sequences and reads, coordinate mappings, annotation trees, gene and transcript models, fragment placements) and the functions over them. File formats live in the convert module. Implementations live in modules that import it.
 category: bioinformatics
 license: MIT
 author: "Zebulun Arendsee"

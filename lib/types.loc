@@ -4,18 +4,39 @@ import root
 import vector
 import stream
 
---' A DNA base
-data Dna = DnaA | DnaT | DnaG | DnaC
-
---' A DNA base or IUPAC ambiguity code
-data DnaX
-  = DnaUA | DnaUT | DnaUG | DnaUC | DnaUR | DnaUY | DnaUS | DnaUW
-  | DnaUK | DnaUM | DnaUB | DnaUD | DnaUH | DnaUV | DnaUN
-
---' An amino acid, or a stop codon
-data AA
-  = AaA | AaC | AaD | AaE | AaF | AaG | AaH | AaI | AaK | AaL | AaM | AaN
-  | AaP | AaQ | AaR | AaS | AaT | AaU | AaV | AaW | AaY | AaX | AaStop
+-- newtype SeqChar = U8
+--
+-- ------- 2-bit mod
+-- -- 00 modified
+-- -- 11 gap
+-- -- 01 ambiguous
+-- -- 10 canonical
+-- ------- 4-bit encoding
+-- -- xxxxxxxx - yyyyyyyy
+-- -- mods       seqs
+-- -- 10101010 - 4 canonical bases
+-- newtype Dna4Bit = U16
+--
+-- -- 0  \
+-- -- 1  |
+-- -- 2  |  quality score, 0-63
+-- -- 3  |
+-- -- 4  |
+-- -- 5  /
+-- -- 6  \ 2-bit encoding for base
+-- -- 7  /
+-- newtype ScoredBase = U8
+--
+-- -- 28 2-bit DNA bases with an 8 bit size
+-- --
+-- --  0-55 > 2-bit encoding for 28 bases
+-- -- 56-59 > custom flags?
+-- -- 60-63 > 0-32 - number of bases
+-- newtype D28 = U64
+--
+-- d28size :: D28 -> U64
+-- d28seq :: D28 -> Vector 28 DnaX
+-- d28flags :: D28 -> (Bool, Bool, Bool, Bool)
 
 -- Coordinates
 --------------
@@ -25,8 +46,6 @@ data AA
 -- list slices: a location moves between sequences only through a `Mapping`.
 
 --' Strand of an annotated feature
---'
---' GFF writes these as '+', '-', '.', '?'.
 data Strand = Plus | Minus | Unstranded | Unknown
 
 --' Orientation of one sequence relative to another
@@ -97,10 +116,10 @@ data Piece k = Mapped (Loc k) | Unmapped U64 U64
 -- Sequences
 ------------
 
---' A sequence with a header
+--' A sequence with an annotation
 record Sequence a s where
-  --' Header
-  header :: a
+  --' What the sequence is: a name, a header line, a record
+  ann :: a
   --' Bases
   bases :: s
 
@@ -112,122 +131,119 @@ record Sequence a s where
 --' learns lengths at run time, checks the constraint when it builds the
 --' value.
 record BaseQual (n :: Nat) where
-  --' Bases as the bytes in the file
+  --' Bases as bytes
   bases :: Vector n U8
-  --' Qualities as the phred+33 bytes in the file
+  --' Qualities as phred+33 bytes
   quals :: Vector n U8
+
+--' A named sequence of bases
+--'
+--' Bases are bytes, case kept, so soft-masking survives.
+type NamedSeq = Sequence Str (Vector U8)
+
+--' A sequencing read: its name line, bases and qualities
+type SeqRead = Sequence Str BaseQual
+
+--' The two mates of a paired-end fragment, in mate order
+type ReadPair = (SeqRead, SeqRead)
 
 
 -- Features
 -----------
 
---' The reading-frame offset of a CDS line
+--' The reading-frame offset of a coding segment
 --'
---' Bases to skip at its 5' end to reach the next codon. `PhaseNone` is
---' GFF's '.'.
+--' Bases to skip at its 5' end to reach the next codon; `PhaseNone` when
+--' unknown.
 data Phase = Phase0 | Phase1 | Phase2 | PhaseNone
 
 --' A node in an annotation tree
 --'
 --' Only structure lives here: where the node is and its children. What the
---' node is -- its type, attributes, identifiers and provenance -- is the
---' parameter `n`. `parts` are in transcript (5' to 3') order, each with its
---' own strand: ascending, or descending when every part is on the minus
---' strand. Extracting the feature's sequence concatenates them in that
---' order.
+--' node is -- its type, identifiers, attributes, provenance -- is `ann`.
+--' `parts` are in transcript (5' to 3') order, each with its own strand:
+--' ascending, or descending when every part is on the minus strand.
+--' Extracting the feature's sequence concatenates them in that order.
 record Feature n where
   --' What the node is
-  node :: n
+  ann :: n
   --' Where it is, in transcript order
   parts :: [Segment]
   --' Its children
   children :: [Feature n]
 
 --' A tree of features with no parent, on one sequence
-record Root s n where
-  --' The sequence
-  seqid :: s
+record Root a n where
+  --' The tree's annotation, at least naming its sequence
+  ann :: a
   --' The root feature
   feature :: Feature n
 
 --' An annotation: a forest of trees
-type Annotation s n = [Root s n]
+type Annotation a n = [Root a n]
 
 -- Gene models
 --------------
 --
 -- A gene whose transcripts follow the standard model: every feature on one
 -- strand, each transcript a set of non-overlapping exons, and a coding
--- transcript's CDS exactly its exons clipped to one coding range, with
--- phases that follow from the first. Everything else a GFF says about such
--- a gene is derived: CDS lines, phases after the first, UTR lines, start
--- and stop codons. Exon and CDS attributes (other than the CDS ID) are not
--- kept, nor whether a GTF wrote the gene and transcript lines.
+-- transcript's coding region exactly its exons clipped to one range, with
+-- phases that follow from the first. Everything else about such a gene
+-- (coding segments, phases after the first, untranslated regions, start and
+-- stop codons) is derived. What the gene, a transcript and a coding region
+-- are -- names, sequence, provenance -- are the parameters `g`, `t`, `c`.
 
 --' The coding region of a transcript
-record Cds where
-  --' The CDS lines' ID ("" when they have none)
-  id :: Str
+record Cds c where
+  --' What the coding region is
+  ann :: c
   --' Genomic [start, end) from the first to the last coding base
   range :: (U64, U64)
-  --' Phase of the first CDS line in transcript order
-  --'
-  --' `PhaseNone` when the file gave none.
+  --' Phase of the first coding segment in transcript order
   phase :: Phase
 
 --' A transcript of a standard gene
-record GeneTx where
-  --' ID; "" when the gene has no transcript line
-  --'
-  --' As in bacterial and organelle annotations, whose CDS lines sit directly
-  --' under the gene; its exons are then the CDS lines.
-  id :: Str
-  --' Feature type
-  kind :: Str
-  --' Source
-  origin :: Str
-  --' Attributes in GFF3 syntax
-  attrs :: Str
+record GeneTx t c where
+  --' What the transcript is
+  ann :: t
   --' Exons, ascending, non-overlapping; the transcript spans them
   exons :: [(U64, U64)]
   --' Coding region, if any
-  cds :: ?Cds
+  cds :: ?(Cds c)
 
 --' A gene that follows the standard model
-record Gene where
-  --' Sequence name
-  seqid :: Str
-  --' ID
-  id :: Str
-  --' Feature type
-  kind :: Str
-  --' Source
-  origin :: Str
-  --' Attributes in GFF3 syntax
-  attrs :: Str
+record Gene g t c where
+  --' What the gene is, including the sequence it lies on
+  ann :: g
   --' Genomic [start, end)
   span :: (U64, U64)
   --' Strand
   strand :: Strand
   --' Transcripts
-  transcripts :: [GeneTx]
+  transcripts :: [GeneTx t c]
+
+--' A gene's identity and its transcripts
+--'
+--' One row per gene, however many transcripts it has.
+record GeneInfo where
+  --' Gene ID
+  id :: Str
+  --' Gene name; the ID when the gene has none
+  name :: Str
+  --' Biotype; "" when unknown
+  biotype :: Str
+  --' Its transcripts' IDs
+  txs :: [Str]
 
 
 -- Views
 --------
 
 --' How a spliced transcript lies on its genome sequence
-record TxModel where
-  --' The transcript's ID
-  id :: Str
-  --' The ID of the gene (the tree's root) it belongs to
-  gene :: Str
-  --' The name of its genome sequence
-  seqid :: Str
+record TxModel a where
+  --' What the transcript is
+  ann :: a
   --' Transcript on genome
-  --'
-  --' `dst` is the position of `seqid` in the name list the view was given,
-  --' `src` the model's position in the result.
   mapping :: Mapping Transcript Genome
   --' The coding region in transcript coordinates, if any
   cds :: ?(U64, U64)
@@ -235,7 +251,7 @@ record TxModel where
 --' Each reference's model on the genome, in hit order
 --'
 --' A reference without a model (a decoy) has an empty mapping with `dst`
---' -1.
+--' -1. `src` is the reference's index.
 record RefModels where
   --' One mapping per reference
   maps :: [Mapping Transcript Genome]
@@ -288,14 +304,3 @@ record FragHits where
   --'
   --' The fragment was then dropped from the transcripts.
   decoy :: Bool
-
---' A transcript's gene, the gene's name and biotype
-record TxGene where
-  --' Transcript ID
-  tx :: Str
-  --' Gene ID
-  gene :: Str
-  --' Gene name; the gene ID when it has none
-  geneName :: Str
-  --' gene_biotype or gene_type; "" when absent
-  biotype :: Str

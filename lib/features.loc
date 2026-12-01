@@ -1,70 +1,59 @@
 module (*)
 
 import root
-import stream
+import map as Map
+import maybe (default)
 import .lib.types
-import .lib.convert-gff
-import .lib.convert-fasta
 
--- Annotation entries and their products
-----------------------------------------
+-- Transcript models and genes
+------------------------------
 
---' The transcript models of an annotation
+--' The position of each name in a list of sequence names
 --'
---' A standard gene's transcripts are its `transcripts` (a gene without a
---' transcript line gives one named after the gene). In a tree, a transcript
---' is a child of the root that has `exon` children, or the root itself when
---' it has `exon` children directly; its exons are those children's parts
---' and its CDS the parts of its `CDS` children. Transcripts on mixed or
---' unknown strands, or on sequences not in the list, are errors rather than
---' being dropped.
-transcriptModels ::
-  --' The genome's sequence names, in order
+--' -1 for a name the list lacks.
+seqIndices ::
+  --' Strings to search
   [Str] ->
-  [GffEntry] ->
-  [TxModel]
+  --' Query strings
+  [Str] ->
+  [Int]
+seqIndices names queries = map (seqIndex (indexMap names)) queries
+  where
+    seqIndex :: Map.Map Str Int -> Str -> Int
+    seqIndex qmap name = default -1 (Map.lookup name qmap)
 
---' The models of a mapper's references, by ID
+    indexMap :: [Str] -> Map.Map Str Int
+    indexMap xs = Map.fromList (reverseEnumerate xs)
+
+    reverseEnumerate :: [a] -> [(a, Int)]
+    reverseEnumerate xs = map (\(x,y) -> (y,x)) (enumerate xs)
+
+--' The models of a standard gene's transcripts
+--'
+--' Each model's `ann` is its transcript's; `mapping.src` is the
+--' transcript's position in the gene.
+geneTxModels ::
+  --' Index of the gene's sequence (`mapping.dst`)
+  Int ->
+  Gene g t c ->
+  [TxModel t]
+
+--' The models of a mapper's references, by name
+--'
+--' A reference with no model (a decoy) gets an empty mapping with `dst`
+--' -1; each mapping's `src` is its reference's index.
 refModels ::
   --' Reference names, in hit order
   [Str] ->
-  [TxModel] ->
+  --' Models named by `ann`
+  [TxModel Str] ->
   RefModels
 
---' Each transcript's gene
+--' The gene of each of a mapper's references
 --'
---' In `transcriptModels` order of the trees' entries (`gffEntries`). Trees
---' rather than entries, because a GTF without gene and transcript lines
---' states names and biotypes only on its exon lines, which the gene model
---' does not keep.
-txGenes :: [Root Str GffNode] -> [TxGene]
-
---' Write every transcript's spliced sequence as FASTA
---'
---' Reads the genome FASTA once; returns the transcript IDs in the order
---' written. A transcript on a sequence the genome lacks is an error.
-writeTranscriptFasta ::
-  --' Genome FASTA file (plain or gzip)
-  --' @check.path r
-  Str ->
-  [GffEntry] ->
-  --' Output FASTA file
-  --' @check.path w
-  Str ->
-  <IO> [Str]
-
---' Write spliced transcripts as FASTA, the genome from a pull
---'
---' As `writeTranscriptFasta`, with the genome's sequences from a pull.
-writeTranscriptFastaPull ::
-  [GffEntry] ->
-  --' Output FASTA file
-  --' @check.path w
-  Str ->
-  --' Pull of the genome's sequences
-  <IO> (Try Str [FastaEntry]) ->
-  <IO> [Str]
-writeTranscriptFastaPull entries out pull = writeTranscriptFastaPullNative entries out (pullTriple pull)
-
--- The native driver of `writeTranscriptFastaPull`.
-writeTranscriptFastaPullNative :: [GffEntry] -> Str -> <IO> (Bool, Str, [FastaEntry]) -> <IO> [Str]
+--' An index into the genes, -1 for a reference no gene names (a decoy).
+refGenes ::
+  --' Reference names, in hit order
+  [Str] ->
+  [GeneInfo] ->
+  [Int]

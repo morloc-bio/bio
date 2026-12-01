@@ -1,6 +1,6 @@
 # bio
 
-Bioinformatics data types and functional signatures for morloc
+Format-free bioinformatics types for morloc: sequences, coordinate mappings, gene and transcript models
 
 ## Installation
 
@@ -24,72 +24,48 @@ Import bio with an implementation (`bio-rust` or `bio-cpp`) and build a tool fro
 
 ```sh
 cat > tools.loc << 'EOF'
-module tools (names, toFasta, splice, locate)
+module tools (locate, pieces, genesOf)
 
 import root
 import bio
 import bio-rust
 
---' Names of the sequences in a FASTA file
-names :: Str -> <IO> [Str]
-names = fastaNames
+-- A transcript on genome sequence 0, from its exons in transcript order
+model :: [(U64, U64, Orient)] -> Mapping Transcript Genome
+model exons = tiled 0 0 exons
 
---' Convert FASTQ to FASTA
-toFasta :: Str -> Str -> <IO> ()
-toFasta fq fa = writeFasta fa (mapSource (map fastqToFasta) (readFastq fq))
+--' Genome position of a transcript position, and whether the strands agree
+locate :: [(U64, U64, Orient)] -> Int -> ?(Int, Bool)
+locate exons x = projectPoint (model exons) x
 
---' Write the spliced transcripts of an annotation as FASTA
-splice :: Str -> Str -> Str -> <IO> [Str]
-splice genome gtf out = do
-  es <- collectSource (readGtfEntries gtf)
-  writeTranscriptFasta genome es out
+--' Where a stretch of a transcript lies on the genome
+pieces :: [(U64, U64, Orient)] -> U64 -> U64 -> [Piece Genome]
+pieces exons s e = project (model exons) {seqid = 0, segment = {start = s, end = e, strand = Plus}}
 
---' Genome position of a position on each transcript
-locate :: Str -> Str -> Int -> <IO> [(Str, ?(Int, Bool))]
-locate genome gtf pos = do
-  seqs <- fastaNames genome
-  es <- collectSource (readGtfEntries gtf)
-  map (\m -> (.id m, projectPoint (.mapping m) pos)) (transcriptModels seqs es)
+--' The gene of each mapper reference, -1 for none
+genesOf :: [Str] -> [GeneInfo] -> [Int]
+genesOf refs genes = refGenes refs genes
 EOF
 morloc make -o tools tools.loc
-
-printf '>chr1 test genome\nACGTACGTACGGGGCCCCAATTTTAAAACC\n' > genome.fa
-printf '@r1\nACGT\n+\nIIII\n@r2\nGGCC\n+\nIIII\n' > reads.fq
-printf 'chr1\t.\texon\t%s\t%s\t.\t%s\t.\tgene_id "%s"; transcript_id "%s";\n' \
-  3 6 + g1 t1  11 14 + g1 t1  20 27 - g2 t2 > genes.gtf
 ```
 
-List the sequences of a FASTA file:
+Find position 12 of a minus-strand transcript on the genome:
 
 ```sh
-./tools names genome.fa
-["chr1"]
+./tools locate '[[200,20,"Rev"],[100,10,"Rev"]]' 12
+[207,false]
 ```
 
-Convert FASTQ to FASTA:
+Carry a stretch of a transcript across an exon junction:
 
 ```sh
-./tools toFasta reads.fq reads.fa && cat reads.fa
->r1
-ACGT
->r2
-GGCC
+./tools pieces '[[100,10,"Fwd"],[200,5,"Fwd"]]' 8 14
+[{"Mapped":[{"seqid":0,"segment":{"start":108,"end":110,"strand":"Plus"}}]},{"Mapped":[{"seqid":0,"segment":{"start":200,"end":204,"strand":"Plus"}}]}]
 ```
 
-Splice transcripts out of a genome, reverse complementing the minus strand:
+Find the gene of each mapper reference:
 
 ```sh
-./tools splice genome.fa genes.gtf tx.fa && cat tx.fa
-["t1","t2"]
->t1
-GTACGGGG
->t2
-TTTAAAAT
-```
-
-Map position 5 of each transcript to its 0-based genome position and strand:
-
-```sh
-./tools locate genome.fa genes.gtf 5
-[["t1",[11,true]],["t2",[21,false]]]
+./tools genesOf '["t3","decoy","t1"]' '[{"id":"g1","name":"One","biotype":"","txs":["t1","t2"]},{"id":"g2","name":"g2","biotype":"","txs":["t3"]}]'
+[1,-1,0]
 ```
