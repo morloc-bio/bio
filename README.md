@@ -27,8 +27,8 @@ cat > tools.loc << 'EOF'
 module tools (locate, pieces, genesOf)
 
 import root
-import bio
-import bio-rust
+import bio/bio
+import bio/bio-rust
 
 -- A transcript on genome sequence 0, from its exons in transcript order
 model :: [(U64, U64, Orient)] -> Mapping Transcript Genome
